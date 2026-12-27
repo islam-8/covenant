@@ -1,0 +1,37 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: covenant-web
+  namespace: covenant
+  labels: { app: covenant-web }
+spec:
+  replicas: 2
+  selector:
+    matchLabels: { app: covenant-web }
+  template:
+    metadata:
+      labels: { app: covenant-web }
+    spec:
+      containers:
+        - name: web
+          image: ghcr.io/your-org/covenant-web:latest
+          ports:
+            - containerPort: 3000
+          resources:
+            requests: { cpu: "100m", memory: "128Mi" }
+            limits: { cpu: "500m", memory: "256Mi" }
+          livenessProbe:
+            httpGet: { path: /, port: 3000 }
+            initialDelaySeconds: 5
+            periodSeconds: 20
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: covenant-web
+  namespace: covenant
+spec:
+  selector: { app: covenant-web }
+  ports:
+    - port: 3000
+      targetPort: 3000

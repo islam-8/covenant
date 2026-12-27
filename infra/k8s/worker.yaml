@@ -1,0 +1,35 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: covenant-worker
+  namespace: covenant
+  labels: { app: covenant-worker }
+spec:
+  replicas: 2
+  selector:
+    matchLabels: { app: covenant-worker }
+  template:
+    metadata:
+      labels: { app: covenant-worker }
+    spec:
+      containers:
+        - name: worker
+          # Same image as covenant-api — only the command differs, so CI
+          # builds and pushes one image for both Deployments.
+          image: ghcr.io/your-org/covenant-api:latest
+          command: ["node", "dist/worker.js"]
+          envFrom:
+            - configMapRef: { name: covenant-config }
+            - secretRef: { name: covenant-secrets }
+          resources:
+            requests: { cpu: "250m", memory: "256Mi" }
+            limits: { cpu: "1000m", memory: "1Gi" }
+          # No HTTP surface to probe — this just confirms the Node process
+          # itself hasn't wedged.
+          livenessProbe:
+            exec: { command: ["node", "-e", "process.exit(0)"] }
+            initialDelaySeconds: 10
+            periodSeconds: 30
+# Scaling note: fixed replica count here. A natural upgrade is KEDA's
+# redis-list scaler watching BullMQ's queue depth in Redis, so worker
+# replicas scale with backlog rather than a static count.

@@ -1,0 +1,44 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: embedding-service
+  namespace: covenant
+  labels: { app: embedding-service }
+spec:
+  replicas: 2
+  selector:
+    matchLabels: { app: embedding-service }
+  template:
+    metadata:
+      labels: { app: embedding-service }
+    spec:
+      containers:
+        - name: embedding-service
+          image: ghcr.io/your-org/covenant-embedding-service:latest
+          ports:
+            - containerPort: 50051
+          envFrom:
+            - configMapRef: { name: covenant-config }
+          resources:
+            requests: { cpu: "250m", memory: "256Mi" }
+            limits: { cpu: "1000m", memory: "1Gi" }
+          # A real RPC call would be a more meaningful liveness check than
+          # bare TCP, but needs a grpc-health-probe binary baked into the
+          # image. TCP is the honest minimum shown here — swap in
+          # grpc-health-probe before running EMBEDDING_BACKEND=transformer
+          # in production, where startup can legitimately be slow.
+          livenessProbe:
+            tcpSocket: { port: 50051 }
+            initialDelaySeconds: 10
+            periodSeconds: 20
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: embedding-service
+  namespace: covenant
+spec:
+  selector: { app: embedding-service }
+  ports:
+    - port: 50051
+      targetPort: 50051

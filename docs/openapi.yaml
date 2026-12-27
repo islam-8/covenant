@@ -1,0 +1,239 @@
+openapi: 3.0.3
+info:
+  title: Covenant API
+  version: "1.0.0"
+  description: Contract obligation intelligence — REST surface (v1). WebSocket channel documented separately below.
+servers:
+  - url: /api/v1
+security:
+  - bearerAuth: []
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  schemas:
+    Error:
+      type: object
+      properties:
+        error:
+          type: object
+          properties:
+            code: { type: string }
+            message: { type: string }
+            requestId: { type: string }
+    Contract:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        title: { type: string }
+        counterpartyName: { type: string }
+        contractType: { type: string, enum: [VENDOR, CUSTOMER] }
+        status: { type: string, enum: [DRAFT, ACTIVE, EXPIRED, TERMINATED] }
+        effectiveDate: { type: string, format: date, nullable: true }
+        termEndDate: { type: string, format: date, nullable: true }
+        noticePeriodDays: { type: integer, nullable: true }
+        autoRenews: { type: boolean }
+        currency: { type: string }
+        totalValue: { type: number, nullable: true }
+        createdAt: { type: string, format: date-time }
+    ObligationEvent:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        contractId: { type: string, format: uuid }
+        obligationType: { type: string, enum: [RENEWAL_DEADLINE, NOTICE_DEADLINE, PRICE_ESCALATION_TRIGGER] }
+        dueDate: { type: string, format: date }
+        status: { type: string, enum: [UPCOMING, ACTION_TAKEN, MISSED, DISMISSED] }
+        detail: { type: string, nullable: true }
+paths:
+  /auth/register:
+    post:
+      security: []
+      summary: Create an organization and its first (OWNER) user
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [orgName, email, password, fullName]
+              properties:
+                orgName: { type: string }
+                email: { type: string, format: email }
+                password: { type: string, minLength: 10 }
+                fullName: { type: string }
+      responses:
+        "201": { description: Created, content: { application/json: { schema: { type: object, properties: { accessToken: { type: string } } } } } }
+        "409": { description: Email already registered, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+  /auth/login:
+    post:
+      security: []
+      summary: Exchange credentials for an access token + refresh cookie
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email: { type: string }
+                password: { type: string }
+      responses:
+        "200": { description: OK }
+        "401": { description: Invalid credentials, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+  /auth/refresh:
+    post:
+      security: []
+      summary: Rotate the refresh cookie for a new access token
+      responses:
+        "200": { description: OK }
+  /auth/logout:
+    post:
+      summary: Denylist the current token pair and clear the refresh cookie
+      responses:
+        "204": { description: No Content }
+  /contracts:
+    get:
+      summary: List contracts (paginated, filterable)
+      parameters:
+        - { name: status, in: query, schema: { type: string } }
+        - { name: contractType, in: query, schema: { type: string } }
+        - { name: q, in: query, schema: { type: string }, description: full-text filter on title/counterparty }
+        - { name: page, in: query, schema: { type: integer, default: 1 } }
+        - { name: pageSize, in: query, schema: { type: integer, default: 20 } }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items: { type: array, items: { $ref: "#/components/schemas/Contract" } }
+                  total: { type: integer }
+    post:
+      summary: Create a contract record
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/Contract" }
+      responses:
+        "201": { description: Created, content: { application/json: { schema: { $ref: "#/components/schemas/Contract" } } } }
+        "402": { description: Contract quota exceeded for current plan, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+  /contracts/{id}:
+    get:
+      summary: Get a contract with its clauses and obligation timeline
+      parameters: [{ name: id, in: path, required: true, schema: { type: string, format: uuid } }]
+      responses:
+        "200": { description: OK }
+        "404": { description: Not found, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+    patch:
+      summary: Update a contract
+      parameters: [{ name: id, in: path, required: true, schema: { type: string, format: uuid } }]
+      responses:
+        "200": { description: OK }
+    delete:
+      summary: Delete a contract and its documents/clauses/obligations
+      parameters: [{ name: id, in: path, required: true, schema: { type: string, format: uuid } }]
+      responses:
+        "204": { description: No Content }
+  /contracts/search/clauses:
+    get:
+      summary: Semantic (vector) search across the org's extracted clauses
+      parameters:
+        - { name: q, in: query, required: true, schema: { type: string } }
+        - { name: limit, in: query, schema: { type: integer, default: 10 } }
+      responses:
+        "200": { description: OK }
+  /contracts/{contractId}/documents/upload-url:
+    post:
+      summary: Get a presigned PUT URL for a new document version
+      parameters: [{ name: contractId, in: path, required: true, schema: { type: string, format: uuid } }]
+      responses:
+        "200": { description: OK }
+        "402": { description: Monthly page quota exhausted on a plan with no overage, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+  /documents/{documentId}/confirm:
+    post:
+      summary: Confirm the upload completed and enqueue ingestion
+      parameters: [{ name: documentId, in: path, required: true, schema: { type: string, format: uuid } }]
+      responses:
+        "202": { description: Accepted }
+  /obligations:
+    get:
+      summary: List obligation events, default upcoming-first
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/ObligationEvent" } } } } }
+  /obligations/{id}:
+    patch:
+      summary: Dismiss an obligation or mark action taken
+      parameters: [{ name: id, in: path, required: true, schema: { type: string, format: uuid } }]
+      responses:
+        "200": { description: OK }
+  /notifications:
+    get:
+      summary: List notifications for the current user
+      responses:
+        "200": { description: OK }
+  /notifications/{id}/read:
+    patch:
+      summary: Mark a notification read
+      parameters: [{ name: id, in: path, required: true, schema: { type: string, format: uuid } }]
+      responses:
+        "200": { description: OK }
+  /billing/checkout-session:
+    post:
+      summary: Create a Stripe Checkout session for a plan
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [plan]
+              properties:
+                plan: { type: string, enum: [STARTER, GROWTH, ENTERPRISE] }
+      responses:
+        "200": { description: OK }
+        "501": { description: Stripe not configured, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+  /billing/portal-session:
+    post:
+      summary: Create a Stripe customer billing-portal session
+      responses:
+        "200": { description: OK }
+  /billing/webhook:
+    post:
+      security: []
+      summary: Stripe webhook receiver (signature-verified, raw body)
+      responses:
+        "200": { description: OK }
+        "400": { description: Invalid signature, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+  /organizations/members:
+    get:
+      summary: List organization members
+      responses: { "200": { description: OK } }
+    post:
+      summary: Create a member (OWNER/ADMIN only)
+      responses: { "201": { description: Created } }
+  /organizations/api-keys:
+    get:
+      summary: List API keys (key material never returned again after creation)
+      responses: { "200": { description: OK } }
+    post:
+      summary: Create an API key — raw key returned once
+      responses: { "201": { description: Created } }
+  /healthz:
+    get:
+      security: []
+      summary: Liveness probe
+      responses: { "200": { description: OK } }
+  /readyz:
+    get:
+      security: []
+      summary: Readiness probe — checks Postgres, Redis, embedding-service
+      responses:
+        "200": { description: Ready }
+        "503": { description: Not ready, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }

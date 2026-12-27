@@ -1,0 +1,38 @@
+syntax = "proto3";
+
+package covenant.embedding.v1;
+
+// Shared contract between the Node.js API (client, via @grpc/proto-loader —
+// loaded dynamically at runtime, no codegen step needed on that side) and
+// the Python embedding-service (server, via grpc_tools.protoc — see
+// embedding-service/generate_grpc.sh).
+service EmbeddingService {
+  rpc GenerateEmbedding (EmbedRequest) returns (EmbedResponse);
+  rpc GenerateEmbeddingBatch (EmbedBatchRequest) returns (EmbedBatchResponse);
+  rpc HealthCheck (HealthCheckRequest) returns (HealthCheckResponse);
+}
+
+message EmbedRequest {
+  string text = 1;
+}
+
+message EmbedResponse {
+  repeated float vector = 1;
+  string model_version = 2;
+  int32 dimensions = 3;
+}
+
+message EmbedBatchRequest {
+  repeated string texts = 1;
+}
+
+message EmbedBatchResponse {
+  repeated EmbedResponse embeddings = 1;
+}
+
+message HealthCheckRequest {}
+
+message HealthCheckResponse {
+  bool healthy = 1;
+  string version = 2;
+}

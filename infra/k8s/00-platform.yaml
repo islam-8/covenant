@@ -1,0 +1,97 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: covenant
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: covenant-config
+  namespace: covenant
+data:
+  NODE_ENV: "production"
+  PORT: "4000"
+  LOG_LEVEL: "info"
+  CORS_ALLOWED_ORIGINS: "https://app.covenant.example"
+  S3_REGION: "us-east-1"
+  S3_BUCKET: "covenant-contracts-production"
+  S3_FORCE_PATH_STYLE: "false"
+  EMBEDDING_SERVICE_URL: "embedding-service:50051"
+  CLASSIFIER_BACKEND: "anthropic"
+  STRIPE_METER_EVENT_NAME: "contract_pages_processed"
+  STRIPE_CHECKOUT_SUCCESS_URL: "https://app.covenant.example/settings/billing?status=success"
+  STRIPE_CHECKOUT_CANCEL_URL: "https://app.covenant.example/settings/billing?status=cancelled"
+  STRIPE_PORTAL_RETURN_URL: "https://app.covenant.example/settings/billing"
+  EMAIL_PROVIDER: "smtp"
+  SMTP_PORT: "587"
+  SMTP_FROM: "notifications@covenant.example"
+  OTEL_EXPORTER_OTLP_ENDPOINT: "http://otel-collector.covenant.svc.cluster.local:4318"
+  OTEL_SERVICE_NAME: "covenant-api"
+  APP_BASE_URL: "https://app.covenant.example"
+  RATE_LIMIT_MAX_PER_MINUTE: "120"
+  JWT_ACCESS_TTL: "15m"
+  JWT_REFRESH_TTL: "7d"
+  GRPC_PORT: "50051"
+  EMBEDDING_BACKEND: "hashing"
+  EMBEDDING_DIMENSIONS: "384"
+---
+# Values-only TEMPLATE — documents the required secret keys. In the real
+# deployment these are never applied with the dummy values below; the AWS
+# Secrets Store CSI driver (wired to the Secrets Manager entry Terraform
+# creates — see infra/terraform/main.tf) mounts the real values at these
+# same env var names, or an External Secrets Operator SecretStore syncs
+# them in. `kubectl apply -f` this exact file only against a local
+# kind/minikube cluster with your own throwaway values.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: covenant-secrets
+  namespace: covenant
+type: Opaque
+stringData:
+  DATABASE_URL: "postgres://CHANGEME:CHANGEME@CHANGEME.rds.amazonaws.com:5432/covenant"
+  REDIS_URL: "redis://CHANGEME.cache.amazonaws.com:6379"
+  JWT_ACCESS_SECRET: "CHANGEME-generate-with-openssl-rand-base64-48"
+  JWT_REFRESH_SECRET: "CHANGEME-generate-a-different-one"
+  S3_ACCESS_KEY_ID: "CHANGEME"
+  S3_SECRET_ACCESS_KEY: "CHANGEME"
+  ANTHROPIC_API_KEY: "CHANGEME"
+  STRIPE_SECRET_KEY: "CHANGEME"
+  STRIPE_WEBHOOK_SECRET: "CHANGEME"
+  STRIPE_PRICE_STARTER: "CHANGEME"
+  STRIPE_PRICE_GROWTH: "CHANGEME"
+  STRIPE_PRICE_ENTERPRISE: "CHANGEME"
+  SMTP_HOST: "CHANGEME"
+  SMTP_USER: "CHANGEME"
+  SMTP_PASSWORD: "CHANGEME"
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: covenant-ingress
+  namespace: covenant
+  annotations:
+    cert-manager.io/cluster-issuer: "letsencrypt-prod"
+    nginx.ingress.kubernetes.io/proxy-body-size: "30m"
+    nginx.ingress.kubernetes.io/websocket-services: "covenant-api"
+spec:
+  ingressClassName: nginx
+  tls:
+    - hosts: ["app.covenant.example"]
+      secretName: covenant-tls
+  rules:
+    - host: app.covenant.example
+      http:
+        paths:
+          - path: /api
+            pathType: Prefix
+            backend: { service: { name: covenant-api, port: { number: 4000 } } }
+          - path: /ws
+            pathType: Prefix
+            backend: { service: { name: covenant-api, port: { number: 4000 } } }
+          - path: /healthz
+            pathType: Prefix
+            backend: { service: { name: covenant-api, port: { number: 4000 } } }
+          - path: /
+            pathType: Prefix
+            backend: { service: { name: covenant-web, port: { number: 3000 } } }
